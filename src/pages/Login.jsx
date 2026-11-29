@@ -3,7 +3,7 @@ import { useNavigate, Link, useLocation } from 'react-router-dom';
 import PageLayout from '../components/PageLayout';
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
-import { startNBWOAuth } from '../utils/nbwOAuth';
+import { initNBWConfig, startNBWOAuth } from '../utils/nbwOAuth';
 import { useNBWOAuth } from '../utils/useNBWEndpoints.js';
 import { useInlineVerify } from '../components/useInlineVerify';
 import { isWebAuthnReallyAvailable, authenticateWithPasskey, getMyCredentials } from '../utils/webauthn';
@@ -32,6 +32,8 @@ export default function Login() {
   const needCaptcha = failCount >= FAIL_THRESHOLD;
   const canSubmit = !loading && (!needCaptcha || verified);
   const { available: nbwConfigured, error: nbwError } = useNBWOAuth();
+
+  useEffect(() => initNBWConfig(), []);
 
   const [showBiometricLogin, setShowBiometricLogin] = useState(false);
   const [showBiometricPrompt, setShowBiometricPrompt] = useState(false);

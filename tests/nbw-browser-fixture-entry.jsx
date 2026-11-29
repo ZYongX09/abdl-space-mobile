@@ -45,7 +45,8 @@ function Fixture() {
       <p>{[['normal', '正常响应'], ['unavailable', '模拟discovery503'], ['invalid', '模拟非法origin'], ['old-server', '模拟旧两字段config'], ['context-expired', '模拟context过期'], ['context-consumed', '模拟context已消费'], ['register-evil', '模拟恶意registrationURL']].map(([scenario, label]) => <button key={scenario} onClick={() => run(() => control({ scenario }))}>{label}</button>)}</p>
       <button onClick={() => run(refresh)}>强制刷新发现</button>{' '}
       <button onClick={() => run(async () => { if (started.current) return; started.current = true; const cleanup = initNBWConfig(); window.addEventListener('pagehide', cleanup, { once: true }); setStatus('已启动生产30秒/前台刷新'); })}>启用生产TTL观察</button>{' '}
-      <button onClick={() => run(async () => setEvents(await fetchNBWJSON('/__fixture/nbw/control')))}>读取本地请求记录</button>
+      <button onClick={() => run(async () => setEvents(await fetchNBWJSON('/__fixture/nbw/control')))}>读取本地请求记录</button>{' '}
+      <button onClick={() => run(async () => { const result = await fetchNBWJSON('/__fixture/nbw/control'); setEvents(result); setStatus(`请求计数 discovery=${result.counts.discovery} 无stateConfig=${result.counts.oauthConfigNoState} freshStateConfig=${result.counts.oauthConfigWithState}`); })}>核对请求计数</button>
     </section>
     <section aria-label="OAuth控制"><h2>授权与回调</h2>
       <button onClick={() => run(startNBWOAuth)}>登录授权（捕获URL）</button>{' '}
