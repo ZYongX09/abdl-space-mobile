@@ -1,56 +1,138 @@
 /** NewBabyWorld OAuth：短缓存仅用于展示；每次授权都向本站后端取得签名上下文。 */
 import { NBWError, adoptNBWEndpoints, exactNBWFields, fetchNBWJSON, getNBWEndpointState, nbwURLSuffix, refreshNBWEndpoints, subscribeNBWEndpoints } from './nbwEndpoints.js';
 
-let config = null, configExpiresAt = 0, configPromise = null, sessionEpoch = 0;
+let config = null, configExpiresAt = 0, configEndpointEpoch = -1, configPromise = null, configRequestController = null, configRequestEndpointEpoch = null, sessionEpoch = 0, configRequestId = 0;
 let oauthStatus = Object.freeze({ configured: false, available: false, error: '' });
 const listeners = new Set();
+let configLifecycle = null;
+function cancelConfigRequest() {
+  if (!configPromise && !configRequestController) return false;
+  configRequestId += 1;
+  configRequestController?.abort();
+  configRequestController = null;
+  configRequestEndpointEpoch = null;
+  configPromise = null;
+  return true;
+}
 export const getNBWOAuthStatus = () => oauthStatus;
 export function subscribeNBWOAuth(listener) { listeners.add(listener); return () => listeners.delete(listener); }
 function publishStatus(error = '') {
   const endpoint = getNBWEndpointState();
   oauthStatus = Object.freeze({
     configured: !!(config?.clientId && config?.redirectUri),
-    available: !!(config?.clientId && config?.redirectUri && endpoint.endpoints?.remote_mode === 'full' && !endpoint.error && endpoint.expiresAt > Date.now() && configExpiresAt > Date.now()),
+    available: !!(config?.clientId && config?.redirectUri && endpoint.endpoints?.remote_mode === 'full' && !endpoint.error && endpoint.expiresAt > Date.now() && configExpiresAt > Date.now() && configEndpointEpoch === endpoint.epoch),
     error: error || endpoint.error,
   });
   for (const listener of listeners) listener();
 }
-subscribeNBWEndpoints(() => publishStatus());
+subscribeNBWEndpoints(() => {
+  if (configRequestEndpointEpoch !== null && configRequestEndpointEpoch !== getNBWEndpointState().epoch) cancelConfigRequest();
+  publishStatus();
+});
 function readClientConfig(data) {
   if (typeof data?.client_id !== 'string' || data.client_id.length > 512 || typeof data.redirect_uri !== 'string' || data.redirect_uri.length > 2048) throw new NBWError('NBW_INVALID_RESPONSE');
   return { clientId: data.client_id, redirectUri: data.redirect_uri };
 }
 export function isNBWConfigured() { return oauthStatus.available; }
 export function whenNBWReady({ force = false } = {}) {
-  if (!force && config && Date.now() < configExpiresAt && !getNBWEndpointState().error) return Promise.resolve(config);
+  if (!force && config && Date.now() < configExpiresAt && !getNBWEndpointState().error && configEndpointEpoch === getNBWEndpointState().epoch) return Promise.resolve(config);
   if (configPromise) return configPromise;
-  configPromise = (async () => {
+  if (config && configExpiresAt <= Date.now()) { configExpiresAt = 0; publishStatus(); }
+  const ticket = sessionEpoch, requestId = ++configRequestId, controller = new AbortController();
+  configRequestController = controller;
+  configRequestEndpointEpoch = null;
+  const request = (async () => {
     try {
-      await refreshNBWEndpoints({ force });
-      config = readClientConfig(await fetchNBWJSON('/api/auth/nbw/config'));
+      // Discovery has its own TTL/singleflight lifecycle. Refreshing client config never force-refreshes it.
+      await refreshNBWEndpoints();
+      if (requestId !== configRequestId || controller.signal.aborted) return null;
+      const endpoint = getNBWEndpointState();
+      configRequestEndpointEpoch = endpoint.epoch;
+      const client = readClientConfig(await fetchNBWJSON('/api/auth/nbw/config', { signal: controller.signal }));
+      if (ticket !== sessionEpoch || endpoint.epoch !== getNBWEndpointState().epoch) throw new NBWError('NBW_ENDPOINT_CHANGED');
+      if (requestId !== configRequestId || controller.signal.aborted) return null;
+      config = client;
+      configEndpointEpoch = endpoint.epoch;
       configExpiresAt = Math.min(getNBWEndpointState().expiresAt, Date.now() + 30000);
       publishStatus(); return config;
     } catch (error) {
-      configExpiresAt = 0; publishStatus(error.message); return null;
-    } finally { configPromise = null; }
+      if (requestId === configRequestId) { configExpiresAt = 0; publishStatus(error.message); }
+      return null;
+    } finally {
+      if (requestId === configRequestId) {
+        configPromise = null;
+        configRequestController = null;
+        configRequestEndpointEpoch = null;
+      }
+    }
   })();
-  return configPromise;
+  configPromise = request;
+  return request;
 }
 
-/** 应用挂载负责刷新与取消订阅；不永久缓存失败 Promise，不宣称全局即时推送。 */
-export function initNBWConfig() {
-  void whenNBWReady();
-  if (typeof window === 'undefined' || typeof document === 'undefined') return () => {};
-  const refresh = () => { if (document.visibilityState !== 'hidden') void whenNBWReady({ force: true }); };
-  const invalidate = () => { sessionEpoch += 1; sessionStorage.removeItem('nbw_oauth_state'); sessionStorage.removeItem('nbw_oauth_transaction'); };
-  const timer = setInterval(refresh, 30000);
-  window.addEventListener('focus', refresh);
-  window.addEventListener('pageshow', refresh);
+/** Session invalidation is app-scoped; refresh resources stay scoped to mounted OAuth consumers. */
+export function initNBWSessionInvalidation() {
+  if (typeof window === 'undefined') return () => {};
+  const invalidate = () => {
+    sessionEpoch += 1;
+    cancelConfigRequest();
+    configExpiresAt = 0;
+    publishStatus();
+    sessionStorage.removeItem('nbw_oauth_state');
+    sessionStorage.removeItem('nbw_oauth_transaction');
+  };
   window.addEventListener('auth-session-changing', invalidate);
-  document.addEventListener('visibilitychange', refresh);
+  return () => window.removeEventListener('auth-session-changing', invalidate);
+}
+
+/** Only mounted OAuth UI consumers load the no-state config and own its short-TTL refresh lifecycle. */
+let configConsumers = 0;
+export function initNBWConfig() {
+  if (typeof window === 'undefined' || typeof document === 'undefined') return () => {};
+  configConsumers += 1;
+  if (configConsumers === 1) {
+    const lifecycle = { active: true, timer: null, stop: null };
+    const schedule = () => {
+      if (lifecycle.timer !== null) clearTimeout(lifecycle.timer);
+      lifecycle.timer = null;
+      if (!lifecycle.active || document.visibilityState === 'hidden') return;
+      const delay = configExpiresAt > Date.now() ? configExpiresAt - Date.now() : 30000;
+      lifecycle.timer = setTimeout(() => {
+        lifecycle.timer = null;
+        if (document.visibilityState === 'hidden') return;
+        void whenNBWReady().finally(schedule);
+      }, delay);
+    };
+    const refresh = () => {
+      if (document.visibilityState === 'hidden') return;
+      void whenNBWReady().finally(schedule);
+    };
+    const unsubscribe = subscribeNBWEndpoints(schedule);
+    lifecycle.stop = () => {
+      lifecycle.active = false;
+      if (lifecycle.timer !== null) clearTimeout(lifecycle.timer);
+      lifecycle.timer = null;
+      window.removeEventListener('focus', refresh);
+      window.removeEventListener('pageshow', refresh);
+      document.removeEventListener('visibilitychange', refresh);
+      unsubscribe();
+      cancelConfigRequest();
+    };
+    window.addEventListener('focus', refresh);
+    window.addEventListener('pageshow', refresh);
+    document.addEventListener('visibilitychange', refresh);
+    configLifecycle = lifecycle;
+    refresh();
+  }
+  let released = false;
   return () => {
-    clearInterval(timer); window.removeEventListener('focus', refresh); window.removeEventListener('pageshow', refresh);
-    window.removeEventListener('auth-session-changing', invalidate); document.removeEventListener('visibilitychange', refresh);
+    if (released) return;
+    released = true;
+    configConsumers = Math.max(0, configConsumers - 1);
+    if (!configConsumers) {
+      configLifecycle?.stop?.();
+      configLifecycle = null;
+    }
   };
 }
 function generateState(bind) {

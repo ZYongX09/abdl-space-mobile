@@ -1,7 +1,8 @@
 import { lazy, Suspense, useEffect, useLayoutEffect } from 'react'
 import { Routes, Route, useLocation, useNavigationType, useSearchParams, Navigate } from 'react-router-dom'
 import { NsfwProvider } from './contexts/NsfwContext'
-import { initNBWConfig } from './utils/nbwOAuth'
+import { initNBWSessionInvalidation } from './utils/nbwOAuth'
+import { initNBWEndpointDiscovery } from './utils/nbwEndpoints.js'
 import { rememberScroll, restoreScroll } from './utils/navigationState'
 import { MobileHeaderProvider, useMobileHeaderActions } from './contexts/MobileHeaderContext'
 import MobileHeader from './components/MobileHeader'
@@ -182,7 +183,8 @@ export default function App() {
   const isAppDownload = /^\/app\/?$/i.test(pathname)
   useExternalLinkInterceptor(!isAppDownload)
 
-  useEffect(() => initNBWConfig(), [])
+  useEffect(() => initNBWEndpointDiscovery(), [])
+  useEffect(() => initNBWSessionInvalidation(), [])
 
   useEffect(() => {
     document.title = getTitle(isAppDownload ? '/app' : pathname) + ' — ABDL Space 移动版'

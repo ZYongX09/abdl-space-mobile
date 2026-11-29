@@ -7,7 +7,7 @@ import VerificationInput from '../components/VerificationInput';
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
 import { authAPI } from '../api';
-import { startNBWBind } from '../utils/nbwOAuth';
+import { initNBWConfig, startNBWBind } from '../utils/nbwOAuth';
 import { useNBWOAuth } from '../utils/useNBWEndpoints.js';
 
 const NBW_LOGO = 'https://img.abdl-space.top/file/nbwlogo.png';
@@ -305,6 +305,11 @@ function EmailSection({ user, toast }) {
 /* ===== NBW 绑定 ===== */
 function NBWBindSection({ user, toast, onUserChange }) {
   const { available: nbwReady } = useNBWOAuth();
+
+  useEffect(() => {
+    if (user?.nbw_uid) return;
+    return initNBWConfig();
+  }, [user?.nbw_uid]);
   const [nbwUsername, setNbwUsername] = useState(null);
   const [binding, setBinding] = useState(false);
   const [unbinding, setUnbinding] = useState(false);

@@ -10,6 +10,7 @@ export async function createNBWBrowserFixture({ port = 8796, ui = true } = {}) {
   let mode = 'backup', revision = 1, remoteMode = 'full', scenario = 'normal', delay = 0, holdAuthorization = false;
   const waiting = new Set();
   const contexts = new Map(), events = [];
+  const counts = { discovery: 0, oauthConfigNoState: 0, oauthConfigWithState: 0 };
   const boundedEvent = event => { events.push(event); if (events.length > 100) events.shift(); };
   const endpoints = () => ({ schema_version: 1, revision: `fixture-${revision}`, mode, api_origin: mode === 'primary' ? P : B, authorize_origin: mode === 'primary' ? P : B, public_origin: mode === 'primary' ? P : B, media_origin: mode === 'primary' ? P : B, ttl_seconds: 30, remote_mode: remoteMode });
   const controls = new Set(['mode', 'remote_mode', 'scenario', 'delay_ms', 'reset', 'hold_authorization', 'release_authorization']);
@@ -43,7 +44,7 @@ export async function createNBWBrowserFixture({ port = 8796, ui = true } = {}) {
             || body.remote_mode !== undefined && !['full', 'read_only', 'local_only'].includes(body.remote_mode)
             || body.scenario !== undefined && !scenarios.includes(body.scenario)
             || body.delay_ms !== undefined && (!Number.isInteger(body.delay_ms) || body.delay_ms < 0 || body.delay_ms > 3000)) { finish(422, { error: '无效本地控制参数' }); return; }
-          if (body.reset === true) { mode = 'backup'; revision++; remoteMode = 'full'; scenario = 'normal'; delay = 0; contexts.clear(); events.length = 0; holdAuthorization = false; for (const release of waiting) release(); }
+          if (body.reset === true) { mode = 'backup'; revision++; remoteMode = 'full'; scenario = 'normal'; delay = 0; contexts.clear(); events.length = 0; counts.discovery = 0; counts.oauthConfigNoState = 0; counts.oauthConfigWithState = 0; holdAuthorization = false; for (const release of waiting) release(); }
           if (typeof body.hold_authorization === 'boolean') holdAuthorization = body.hold_authorization;
           if (body.release_authorization === true) { holdAuthorization = false; for (const release of waiting) release(); }
           if (body.mode !== undefined) { mode = body.mode; revision++; }
@@ -51,9 +52,10 @@ export async function createNBWBrowserFixture({ port = 8796, ui = true } = {}) {
           if (body.scenario !== undefined) scenario = body.scenario;
           if (body.delay_ms !== undefined) delay = body.delay_ms;
         } else if (req.method !== 'GET') { finish(405, { error: '仅GET/POST' }); return; }
-        finish(200, { endpoints: endpoints(), scenario, delay_ms: delay, hold_authorization: holdAuthorization, waiting: waiting.size, scenarios, events: [...events], safety: '外部图片/iframe/API由CSP阻断，authorize只捕获URL绝不导航或访问NBW' }); return;
+        finish(200, { endpoints: endpoints(), scenario, delay_ms: delay, hold_authorization: holdAuthorization, waiting: waiting.size, scenarios, events: [...events], counts: { ...counts }, safety: '外部图片/iframe/API由CSP阻断，authorize只捕获URL绝不导航或访问NBW' }); return;
       }
       if (url.pathname === '/api/nbw/endpoints') {
+        counts.discovery++;
         const data = endpoints();
         boundedEvent({ path: url.pathname, revision: data.revision });
         if (delay) await new Promise(resolve => setTimeout(resolve, delay));
@@ -62,6 +64,7 @@ export async function createNBWBrowserFixture({ port = 8796, ui = true } = {}) {
       }
       if (url.pathname === '/api/auth/nbw/config') {
         const state = url.searchParams.get('state');
+        if (state) counts.oauthConfigWithState++; else counts.oauthConfigNoState++;
         if (!state || scenario === 'old-server') { finish(200, { client_id: 'fixture-client', redirect_uri: `${origin}/auth/nbw/callback` }); return; }
         const explicit = req.headers.origin, referer = req.headers.referer;
         let refererOrigin; try { refererOrigin = referer ? new URL(referer).origin : null; } catch {}
