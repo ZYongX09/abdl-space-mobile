@@ -13,6 +13,7 @@ const AdminBadges = lazy(() => import('./pages/admin/badges.jsx'));
 const AdminPosts = lazy(() => import('./pages/admin/posts.jsx'));
 const AdminComments = lazy(() => import('./pages/admin/comments.jsx'));
 const AdminNovels = lazy(() => import('./pages/admin/novels.jsx'));
+const AdminQQGroups = lazy(() => import('./pages/admin/qqGroups.jsx'));
 const AdminReports = lazy(() => import('./pages/admin/reports.jsx'));
 const AdminSecurity = lazy(() => import('./pages/admin/security.jsx'));
 const AdminSettings = lazy(() => import('./pages/admin/settings.jsx'));
@@ -31,6 +32,7 @@ export const ADMIN_ROUTE_TITLES = {
   '/admin/posts': '帖子管理',
   '/admin/comments': '评论管理',
   '/admin/novels': '小说作品',
+  '/admin/qq-groups': 'QQ群收录审核',
   '/admin/reports': '举报中心',
   '/admin/security': '安全中心',
   '/admin/settings': '站点设置',
@@ -62,6 +64,7 @@ export default function AdminRoutes() {
               <Route path="/admin/posts" element={<AdminPosts />} />
               <Route path="/admin/comments" element={<AdminComments />} />
               <Route path="/admin/novels" element={<AdminNovels />} />
+              <Route path="/admin/qq-groups" element={<AdminQQGroups />} />
               <Route path="/admin/reports" element={<AdminReports />} />
               <Route path="/admin/security" element={<AdminSecurity />} />
               <Route path="/admin/settings" element={<AdminSettings />} />
